@@ -67,6 +67,7 @@ targets:
     info:
       path: Mac/Info.plist
       properties:
+        CFBundleIconFile: Studio.icns
         CFBundleDisplayName: ProCam Studio
         CFBundleName: ProCam Studio
         LSApplicationCategoryType: public.app-category.video

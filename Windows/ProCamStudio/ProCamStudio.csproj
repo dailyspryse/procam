@@ -19,6 +19,7 @@
     <Version>0.3.0</Version>
     <Product>ProCam Studio</Product>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Studio.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
