@@ -56,10 +56,14 @@ jobs:
           cl /nologo /EHsc /MT /O2 Windows/VirtualCamera/vcamctl.cpp /Fe:mfcam/procam_vcamctl.exe
           dumpbin /dependents mfcam/procam_mfcam.dll | Select-String "\.dll"
 
-      - name: Fetch FFmpeg 9.0 (LGPL, shared)
+      - name: Fetch FFmpeg 9.1 (LGPL, shared)
         run: |
-          $url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.0-latest-win64-lgpl-shared-9.0.zip"
-          Invoke-WebRequest $url -OutFile ffmpeg.zip
+          $release = Invoke-RestMethod https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/tags/latest
+          $asset = $release.assets | Where-Object name -eq 'ffmpeg-n9.1-latest-win64-lgpl-shared-9.1.zip'
+          if (!$asset.digest) { throw 'No verified FFmpeg 9.1 release' }
+          curl.exe -fL --retry 3 --max-time 240 -o ffmpeg.zip $asset.browser_download_url
+          if ($LASTEXITCODE -ne 0) { throw 'FFmpeg download failed' }
+          if ("sha256:$((Get-FileHash ffmpeg.zip -Algorithm SHA256).Hash)" -ne $asset.digest) { throw 'FFmpeg checksum mismatch' }
           Expand-Archive ffmpeg.zip -DestinationPath ffmpeg-dl
           $bin = (Get-ChildItem ffmpeg-dl -Recurse -Directory -Filter bin | Select-Object -First 1).FullName
           New-Item -ItemType Directory -Force ffmpeg-bin | Out-Null
