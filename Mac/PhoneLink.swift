@@ -14,6 +14,9 @@ final class PhoneLink {
         var id: String { "\(endpoint)" }
     }
 
+    static let usb = Phone(name: "USB", endpoint: .unix(path: "/var/run/usbmuxd"))
+    private var tunnelReady = false
+
     enum State: Equatable {
         case idle
         case connecting(String)
@@ -85,7 +88,7 @@ final class PhoneLink {
         onPhones?(phones)
 
         guard autoConnect, connection == nil else { return }
-        if let t = target, let match = phones.first(where: { $0.name == t.name }) {
+        if let t = target, t != Self.usb, let match = phones.first(where: { $0.name == t.name }) {
             open(match)
         } else if target == nil, let first = phones.first {
             open(first)
@@ -121,7 +124,8 @@ final class PhoneLink {
         // Video arrives on this connection; mark it so the OS schedules it
         // like a call rather than a download.
         params.serviceClass = .interactiveVideo
-        let c = NWConnection(to: phone.endpoint, using: params)
+        tunnelReady = false
+        let c = NWConnection(to: phone.endpoint, using: phone == Self.usb ? .tcp : params)
         connection = c
         parser = MessageParser()
         lastReceive = Date()
@@ -132,9 +136,8 @@ final class PhoneLink {
             switch st {
             case .ready:
                 self.lastReceive = Date()
-                let host = Host.current().localizedName ?? "Mac"
-                self.send(.json(.hello, Hello(role: "studio", name: host)))
-                self.receive(on: c)
+                if phone == Self.usb { self.usbRequest(c, tag: 1) }
+                else { self.beginStream(c) }
             case .failed, .cancelled:
                 self.close()
             case .waiting:
@@ -148,7 +151,58 @@ final class PhoneLink {
         c.start(queue: queue)
     }
 
+    private func beginStream(_ c: NWConnection) {
+        tunnelReady = true
+        send(.json(.hello, Hello(role: "studio", name: Host.current().localizedName ?? "Mac")))
+        receive(on: c)
+    }
+
+    // usbmuxd uses little-endian headers but expects the port in network order.
+    private func usbRequest(_ c: NWConnection, tag: UInt32, device: Int? = nil) {
+        var request: [String: Any] = ["ProgName": "ProCamStudio", "kLibUSBMuxVersion": 3,
+                                      "MessageType": device == nil ? "ListDevices" : "Connect"]
+        if let device {
+            request["DeviceID"] = device
+            request["PortNumber"] = Int(ProCamWire.defaultPort.bigEndian)
+        }
+        guard let body = try? PropertyListSerialization.data(fromPropertyList: request, format: .xml, options: 0)
+        else { close(); return }
+        var packet = [UInt32(body.count + 16), 1, 8, tag].withUnsafeBytes { Data($0) }
+        packet.append(body)
+        c.send(content: packet, completion: .contentProcessed { [weak self] error in
+            guard let self, self.connection === c else { return }
+            if error != nil { self.close() }
+        })
+        c.receive(minimumIncompleteLength: 16, maximumLength: 16) { [weak self] data, _, _, _ in
+            guard let self, self.connection === c else { return }
+            guard let data, data.count == 16 else { self.close(); return }
+            func word(_ i: Int) -> UInt32 {
+                data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: i * 4, as: UInt32.self) }
+            }
+            guard (17...1048576).contains(word(0)), word(1) == 1, word(2) == 8, word(3) == tag
+            else { self.close(); return }
+            let n = Int(word(0)) - 16
+            c.receive(minimumIncompleteLength: n, maximumLength: n) { [weak self] data, _, _, _ in
+                guard let self, self.connection === c else { return }
+                guard let data, data.count == n,
+                      let reply = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+                else { self.close(); return }
+                if tag == 2 {
+                    guard reply["Number"] as? Int == 0 else { self.close(); return }
+                    self.beginStream(c)
+                    return
+                }
+                let devices = (reply["DeviceList"] as? [[String: Any]] ?? []).filter {
+                    ($0["Properties"] as? [String: Any])?["ConnectionType"] as? String == "USB"
+                }
+                guard devices.count == 1, let id = devices[0]["DeviceID"] as? Int else { self.close(); return }
+                self.usbRequest(c, tag: 2, device: id)
+            }
+        }
+    }
+
     private func close() {
+        tunnelReady = false
         connection?.stateUpdateHandler = nil
         connection?.cancel()
         connection = nil
@@ -159,7 +213,7 @@ final class PhoneLink {
         guard connection != nil else {
             // Retry the last phone by name once it is visible again.
             if autoConnect, let t = target {
-                if let match = phones.first(where: { $0.name == t.name }) {
+                if t == Self.usb { open(t) } else if let match = phones.first(where: { $0.name == t.name }) {
                     open(match)
                 } else if case .hostPort = t.endpoint {
                     open(t)
@@ -199,7 +253,7 @@ final class PhoneLink {
     private func handle(_ m: WireMessage) {
         switch m.type {
         case .hello:
-            if let h = m.decode(Hello.self) { state = .connected(h.name) }
+            if let h = m.decode(Hello.self) { state = .connected(h.name + (target == Self.usb ? " · USB" : "")) }
         case .status:
             if let s = m.decode(CameraStatus.self) { onStatus?(s) }
         case .videoFormat:
@@ -212,6 +266,7 @@ final class PhoneLink {
     }
 
     private func send(_ m: WireMessage) {
+        guard tunnelReady else { return }
         connection?.send(content: m.encoded(), completion: .contentProcessed { _ in })
     }
 

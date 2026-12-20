@@ -101,6 +101,13 @@ struct TopBar: View {
 
     private var connectPopover: some View {
         VStack(alignment: .leading, spacing: 10) {
+            Button {
+                m.connect(PhoneLink.usb)
+                showConnect = false
+            } label: { Label("Über USB verbinden", systemImage: "cable.connector") }
+            Text("Ein iPhone per Datenkabel anschließen, entsperren und diesem Mac vertrauen.")
+                .font(.caption).foregroundStyle(.secondary)
+            Divider()
             Text("iPhones im Netzwerk").font(.headline)
             if m.phones.isEmpty {
                 Text("Keins gefunden. Ist ProCam auf dem iPhone geöffnet und im selben WLAN?")
@@ -131,7 +138,7 @@ struct TopBar: View {
                 }
                 .disabled(manualHost.isEmpty)
             }
-            if m.deviceName != nil {
+            if m.linkState != .idle {
                 Button("Trennen", role: .destructive) {
                     m.disconnect()
                     showConnect = false
@@ -303,10 +310,10 @@ struct PreviewArea: View {
                 Circle().strokeBorder(Color.white.opacity(0.12), lineWidth: 3).frame(width: 74, height: 74)
                 Circle().fill(m.linkState == .idle ? Theme.dim : Theme.accent).frame(width: 14, height: 14)
             }
-            Text(m.linkState == .idle ? "Kein iPhone verbunden" : "Verbinde …")
+            Text(m.linkState == .idle ? "Kein iPhone verbunden" : "Verbindung am iPhone freigeben …")
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(Theme.text)
-            Text("ProCam auf dem iPhone öffnen – gleiches WLAN genügt.")
+            Text("Öffne ProCam und wähle in Studio WLAN oder USB.")
                 .font(.system(size: 12.5))
                 .foregroundStyle(Theme.dim)
         }

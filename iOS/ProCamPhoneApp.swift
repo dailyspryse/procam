@@ -1,7 +1,9 @@
 import SwiftUI
+import AVFoundation
 
 @main
 struct ProCamPhoneApp: App {
+    @Environment(\.scenePhase) private var phase
     @StateObject private var controller = PhoneController()
 
     var body: some Scene {
@@ -9,6 +11,10 @@ struct ProCamPhoneApp: App {
             StatusView()
                 .environmentObject(controller)
                 .onAppear { controller.start() }
+                .onChange(of: phase) { _, value in
+                    if value == .active { controller.start() }
+                    if value == .background { controller.suspend() }
+                }
                 .preferredColorScheme(.dark)
                 .persistentSystemOverlays(.hidden)
                 .statusBarHidden()
@@ -16,9 +22,34 @@ struct ProCamPhoneApp: App {
     }
 }
 
-/// The phone is the camera, not the monitor: this screen only says whether
-/// the Studio is connected and how the phone is coping. Everything else is
-/// controlled from the Mac.
+private final class CameraSurface: UIView {
+    override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
+    var preview: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let orientation = window?.windowScene?.interfaceOrientation,
+              let connection = preview.connection else { return }
+        let angle: CGFloat = switch orientation {
+        case .landscapeLeft: 180
+        case .landscapeRight: 0
+        case .portraitUpsideDown: 270
+        default: 90
+        }
+        if connection.isVideoRotationAngleSupported(angle) { connection.videoRotationAngle = angle }
+    }
+}
+
+private struct CameraPreview: UIViewRepresentable {
+    let session: AVCaptureSession
+    func makeUIView(context: Context) -> CameraSurface {
+        let v = CameraSurface()
+        v.preview.videoGravity = .resizeAspectFill
+        v.preview.session = session
+        return v
+    }
+    func updateUIView(_ view: CameraSurface, context: Context) { view.setNeedsLayout() }
+}
+
 struct StatusView: View {
     @EnvironmentObject var c: PhoneController
     @State private var dimmed = false
@@ -27,28 +58,34 @@ struct StatusView: View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            VStack(spacing: 28) {
+            GeometryReader { geo in
+            ScrollView {
+            VStack(spacing: 18) {
                 Spacer()
-                ZStack {
-                    Circle()
-                        .fill(c.clientName != nil ? Color.red.opacity(0.18) : Color.white.opacity(0.06))
-                        .frame(width: 120, height: 120)
-                    Circle()
-                        .fill(c.clientName != nil ? Color.red : Color.white.opacity(0.25))
-                        .frame(width: 22, height: 22)
+                #if os(iOS)
+                if c.cameraAllowed {
+                    CameraPreview(session: c.session)
+                        .frame(maxWidth: 540).aspectRatio(16/9, contentMode: .fit)
+                        .clipShape(RoundedRectangle(cornerRadius: 22))
+                        .overlay(alignment: .topLeading) {
+                            Label(c.clientName == nil ? "Vorschau" : "Live", systemImage: "circle.fill")
+                                .font(.caption.bold()).foregroundStyle(c.clientName == nil ? .white : .red)
+                                .padding(9).background(.black.opacity(0.75), in: Capsule()).padding(12)
+                        }.padding(.horizontal, 18)
                 }
+                #endif
                 VStack(spacing: 8) {
-                    Text(c.clientName != nil ? "LIVE" : "Bereit")
+                    Text(!c.cameraAllowed ? "Kamera gesperrt" : (c.clientName != nil ? "LIVE" : "Bereit"))
                         .font(.system(size: 34, weight: .bold, design: .rounded))
                     Text(c.clientName.map { "Verbunden mit \($0)" }
-                         ?? "Öffne ProCam Studio auf dem Mac – das iPhone wird automatisch gefunden.")
+                         ?? "Öffne ProCam Studio auf Windows oder Mac. Nutze dasselbe WLAN oder wähle USB in Studio.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 40)
                 }
 
-                if c.clientName == nil, let ip = LocalAddress.wifiIPv4() {
+                if c.cameraAllowed, c.clientName == nil, let ip = LocalAddress.wifiIPv4() {
                     // For Windows PCs on networks where automatic discovery
                     // is blocked: type this into "Direkt per IP".
                     Text("IP-Adresse: \(ip)")
@@ -58,7 +95,7 @@ struct StatusView: View {
                 }
 
                 if c.clientName != nil {
-                    HStack(spacing: 22) {
+                    HStack(spacing: 12) {
                         stat("Format", c.formatLabel)
                         stat("Bildrate", String(format: "%.0f fps", c.fps))
                         stat("Daten", String(format: "%.1f Mbit/s", c.bitrateMbps))
@@ -81,6 +118,16 @@ struct StatusView: View {
                 if let e = c.error {
                     Text(e).font(.footnote).foregroundStyle(.orange)
                 }
+                #if os(iOS)
+                if c.clientName != nil {
+                    Button("Übertragung beenden", role: .destructive) { c.disconnect() }
+                        .buttonStyle(.bordered)
+                } else {
+                    Link("Studio laden und einrichten", destination: URL(string:"https://github.com/dailyspryse/procam#verbinden")!)
+                }
+                Link("Datenschutz", destination: URL(string:"https://github.com/dailyspryse/procam/blob/master/PRIVACY.md")!)
+                    .font(.footnote)
+                #endif
                 Spacer()
                 Button {
                     dimmed = true
@@ -93,13 +140,23 @@ struct StatusView: View {
                 .buttonStyle(.plain)
                 .padding(.bottom, 24)
             }
+            .frame(maxWidth: .infinity, minHeight: geo.size.height)
             .foregroundStyle(.white)
-
+            }
+            }
             if dimmed {
                 // Pure black costs nothing on OLED; tap anywhere to come back.
                 Color.black.ignoresSafeArea()
                     .onTapGesture { dimmed = false }
             }
+        }
+        .onChange(of: c.clientName) { _, _ in dimmed = false }
+        .onChange(of: c.request?.id) { _, _ in dimmed = false }
+        .alert(item: $c.request) { request in
+            Alert(title: Text("Kamera freigeben?"),
+                  message: Text("„\(request.name)“ möchte das Livebild empfangen und die Kamera steuern. Erlaube nur eigene Verbindungen. WLAN ist unverschlüsselt. Nutze ein vertrauenswürdiges Netz oder USB."),
+                  primaryButton: .default(Text("Freigeben")) { c.answer(request, allow: true) },
+                  secondaryButton: .cancel(Text("Ablehnen")) { c.answer(request, allow: false) })
         }
     }
 

@@ -10,6 +10,42 @@ import Network
 /// keyframe, which is the only frame the decoder can restart from cleanly.
 final class StreamServer {
 
+    struct Request: Identifiable {
+        let id = UUID()
+        let name: String
+    }
+    var onRequest: ((Request?) -> Void)?
+    private var rejectedUntil = Date.distantPast
+    private var pending: Request?
+
+    private var phoneName = "iPhone"
+    private var accepting = true
+
+    func disconnect(suspend: Bool = false) {
+        queue.async { [self] in
+            accepting = !suspend
+            rejectedUntil = suspend ? .distantPast : Date().addingTimeInterval(30)
+            drop()
+        }
+    }
+
+    func resume() { queue.async { self.accepting = true } }
+
+    func answer(_ id: UUID, allow: Bool) {
+        queue.async { [self] in
+            guard let request = pending, request.id == id, let c = connection else { return }
+            guard allow else { rejectedUntil = Date().addingTimeInterval(30); drop(); return }
+            pending = nil
+            onRequest?(nil)
+            clientName = request.name
+            setConnected(true)
+            onClientChanged?(request.name)
+            send(.json(.hello, Hello(role: "iphone", name: phoneName)), on: c)
+            if let f = lastFormat { send(.json(.videoFormat, f), on: c) }
+            onNeedKeyframe?()
+        }
+    }
+
     var onCommand: ((Command) -> Void)?
     var onClientChanged: ((String?) -> Void)?
     var onNeedKeyframe: (() -> Void)?
@@ -41,6 +77,7 @@ final class StreamServer {
 
     func start(name: String) {
         queue.async { [self] in
+            phoneName = name
             let tcp = NWProtocolTCP.Options()
             tcp.noDelay = true
             let params = NWParameters(tls: nil, tcp: tcp)
@@ -77,20 +114,24 @@ final class StreamServer {
     }
 
     private func accept(_ c: NWConnection) {
-        // The newest Studio wins; a stale connection from a sleeping Mac
-        // should never block a fresh one.
-        drop()
+        guard accepting, Date() >= rejectedUntil, connection == nil else { c.cancel(); return }
         connection = c
         parser = MessageParser()
         inFlight = 0
         waitingForKeyframe = true
         c.stateUpdateHandler = { [weak self, weak c] state in
-            guard let self, let c else { return }
+            guard let self, let c, self.connection === c else { return }
             switch state {
             case .ready:
-                self.send(.json(.hello, Hello(role: "iphone", name: UIDeviceName.current)), on: c)
-                if let f = self.lastFormat { self.send(.json(.videoFormat, f), on: c) }
-                self.onNeedKeyframe?()
+
+                self.queue.asyncAfter(deadline: .now() + 45) { [weak self, weak c] in
+                    guard let self, let c, self.connection === c, self.clientName == nil else { return }
+                    self.drop()
+                }
+                self.queue.asyncAfter(deadline: .now() + 4) { [weak self, weak c] in
+                    guard let self, let c, self.connection === c, self.pending == nil, self.clientName == nil else { return }
+                    self.drop()
+                }
                 self.receive(on: c)
             case .failed, .cancelled:
                 if self.connection === c { self.drop() }
@@ -105,6 +146,8 @@ final class StreamServer {
         connection?.stateUpdateHandler = nil
         connection?.cancel()
         connection = nil
+        pending = nil
+        onRequest?(nil)
         if clientName != nil {
             clientName = nil
             setConnected(false)
@@ -134,17 +177,26 @@ final class StreamServer {
     private func handle(_ m: WireMessage, on c: NWConnection) {
         switch m.type {
         case .hello:
-            if let h = m.decode(Hello.self) {
-                clientName = h.name
-                setConnected(true)
-                onClientChanged?(h.name)
+            if clientName == nil, pending == nil, let h = m.decode(Hello.self), h.role == "studio", h.protocolVersion == ProCamWire.protocolVersion {
+                let request = Request(name: String(h.name.prefix(60)))
+                pending = request
+                onRequest?(request)
+                keepAlive(c)
             }
         case .command:
-            if let cmd = m.decode(Command.self) { onCommand?(cmd) }
+            if clientName != nil, let cmd = m.decode(Command.self) { onCommand?(cmd) }
         case .ping:
             send(WireMessage(type: .pong, payload: m.payload), on: c)
         default:
             break
+        }
+    }
+
+    private func keepAlive(_ c: NWConnection) {
+        guard connection === c, pending != nil else { return }
+        send(WireMessage(type: .pong, payload: Data()), on: c)
+        queue.asyncAfter(deadline: .now() + 1) { [weak self, weak c] in
+            if let c { self?.keepAlive(c) }
         }
     }
 
@@ -157,7 +209,7 @@ final class StreamServer {
     func sendFormat(_ f: VideoFormat) {
         queue.async { [self] in
             lastFormat = f
-            if let c = connection { send(.json(.videoFormat, f), on: c) }
+            if let c = connection, clientName != nil { send(.json(.videoFormat, f), on: c) }
         }
     }
 
@@ -182,7 +234,10 @@ final class StreamServer {
             totalSent += 1
             let payload = VideoFramePayload.encode(ptsUs: f.ptsUs, keyframe: f.keyframe, sample: f.sample)
             send(WireMessage(type: .videoFrame, payload: payload), on: c) { [weak self] in
-                self?.queue.async { self?.inFlight -= 1 }
+                self?.queue.async { [weak self] in
+                    guard let self, self.connection === c else { return }
+                    self.inFlight -= 1
+                }
             }
             statsLock.withLock {
                 sentFrames += 1

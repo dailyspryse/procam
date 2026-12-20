@@ -81,7 +81,7 @@ for attempt in 1...3 {
     d = Driver()
     d.connect()
     var waited = 0.0
-    while d.sync({ d.status == nil && !d.dropped }) && waited < 10 { Thread.sleep(forTimeInterval: 0.2); waited += 0.2 }
+    while d.sync({ d.status == nil && !d.dropped }) && waited < 43 { Thread.sleep(forTimeInterval: 0.2); waited += 0.2 }
     firstStatus = d.sync { d.status }
     if firstStatus != nil { break }
     print("Verbindungsversuch \(attempt) fehlgeschlagen")

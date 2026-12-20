@@ -15,6 +15,10 @@ enum UIDeviceName {
 @MainActor
 final class PhoneController: ObservableObject {
 
+    @Published var request: StreamServer.Request?
+    func answer(_ request: StreamServer.Request, allow: Bool) {
+        server.answer(request.id, allow: allow)
+    }
     @Published var clientName: String?
     @Published var cameraAllowed = true
     @Published var fps: Double = 0
@@ -35,13 +39,36 @@ final class PhoneController: ObservableObject {
     private var processingMs: Double = 0
     private let processingLock = NSLock()
 
+    var session: AVCaptureSession { camera.session }
+    private var asking = false
+    private var suspended = false
+    func disconnect() { server.disconnect() }
+    func suspend() {
+        suspended = true
+        server.disconnect(suspend: true)
+        camera.stop()
+        UIApplication.shared.isIdleTimerDisabled = false
+    }
+
     func start() {
+        guard !asking else { return }
+        suspended = false
+        if statusTimer != nil {
+            UIApplication.shared.isIdleTimerDisabled = true
+            server.resume()
+            camera.resume()
+            return
+        }
+        asking = true
         UIApplication.shared.isIdleTimerDisabled = true
         UIDevice.current.isBatteryMonitoringEnabled = true
 
         AVCaptureDevice.requestAccess(for: .video) { granted in
             Task { @MainActor in
+                self.asking = false
+                guard !self.suspended else { return }
                 self.cameraAllowed = granted
+                UIApplication.shared.isIdleTimerDisabled = granted
                 if granted { self.startPipeline() }
             }
         }
@@ -59,6 +86,9 @@ final class PhoneController: ObservableObject {
         }
         encoder.onFormat = { server.sendFormat($0) }
 
+        server.onRequest = { [weak self] request in
+            DispatchQueue.main.async { self?.request = request }
+        }
         server.onNeedKeyframe = { encoder.requestKeyframe() }
         server.onCommand = { [weak self] cmd in
             Task { @MainActor in self?.handle(cmd) }

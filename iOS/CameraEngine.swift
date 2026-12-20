@@ -53,6 +53,12 @@ final class CameraEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         }
     }
 
+    func resume() {
+        sessionQueue.async { [self] in
+            if !session.isRunning { session.startRunning() }
+        }
+    }
+
     func stop() {
         sessionQueue.async { [self] in session.stopRunning() }
     }

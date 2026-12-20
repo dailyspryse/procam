@@ -1,8 +1,17 @@
 # ProCam
 
-iPhone als Profi-Webcam für den Mac (Windows folgt). Das iPhone filmt, gradet auf der GPU und
-streamt per WLAN; **ProCam Studio** auf dem Mac steuert alles und gibt das Bild als virtuelle
-Kamera „ProCam iPhone“ an Zoom/Teams/OBS/FaceTime weiter.
+ProCam überträgt das Kamerabild vom iPhone an ProCam Studio für Windows und macOS.
+
+[Downloads](https://github.com/dailyspryse/procam/releases) · [Hilfe](SUPPORT.md) · [Datenschutz](PRIVACY.md)
+
+## Verbinden
+
+1. ProCam auf dem iPhone öffnen und den Kamerazugriff erlauben.
+2. Für WLAN beide Geräte ins selbe vertrauenswürdige Netz bringen. Der Videostream ist unverschlüsselt. Alternativ per Datenkabel genau ein iPhone anschließen, entsperren und dem Computer vertrauen. Unter Windows muss der Apple Mobile Device Service laufen (Apple-Geräte installieren).
+3. Für USB in Studio „Über USB verbinden“ wählen. Studio verbindet sich über den lokalen Apple-Dienst mit Port 47800 auf dem Telefon. Für WLAN die automatische Suche oder die angezeigte IP-Adresse verwenden.
+4. Die Anfrage auf dem iPhone prüfen und freigeben. Ablehnen blockiert neue Anfragen für 30 Sekunden. Nach dem Trennen ist eine neue Freigabe nötig. Für Ton das Mikrofon am Computer verwenden.
+
+USB benötigt noch den Gerätetest. Unter Windows 10 und 11 sowie macOS jeweils WLAN deaktivieren, über USB verbinden, die Kamera freigeben und Vorschau, Regler, virtuelle Kamera, Kabelziehen und Wiederanschluss prüfen. Bei Ablehnung darf kein Bild übertragen werden. Danach erneut über WLAN testen. Die lokale USB-Protokollprüfung läuft mit `dotnet run --project Windows/LocalTest -c Release -- --usb-only`.
 
 ## Aufbau
 - `Shared/` – Protokoll (`Wire.swift`) + Einstellungsmodell (`CameraModel.swift`) + `.cube`-Parser. Von iOS **und** Mac kompiliert – das ist der Vertrag.
@@ -15,8 +24,8 @@ Kamera „ProCam iPhone“ an Zoom/Teams/OBS/FaceTime weiter.
 xcodegen generate
 xcodebuild -scheme ProCamStudio -derivedDataPath build -allowProvisioningUpdates build
 ditto "build/Build/Products/Debug/ProCam Studio.app" "/Applications/ProCam Studio.app"
-xcodebuild -scheme ProCam -destination 'id=00008130-001A029A3640001C' -derivedDataPath build -allowProvisioningUpdates build
-xcrun devicectl device install app --device 00008130-001A029A3640001C build/Build/Products/Debug-iphoneos/ProCam.app
+xcodebuild -scheme ProCam -destination 'id=DEINE_GERAETE_ID' -derivedDataPath build -allowProvisioningUpdates build
+xcrun devicectl device install app --device DEINE_GERAETE_ID build/Build/Products/Debug-iphoneos/ProCam.app
 ```
 
 ## Fallstricke
@@ -46,7 +55,7 @@ Offen: USB-Verbindung, Ton (virtuelles Mikrofon).
 ## Windows (`Windows/`)
 WPF-App (C#), gleiches Protokoll. FFmpeg 9.0 (LGPL) dekodiert, softcam (DirectShow) liefert die Webcam
 „ProCam iPhone“ – in CI mit eigenem Namen/CLSID gepatcht (`{5B0E1D52-…}`, muss zu `VirtualCamera.Clsid` passen).
-- Repo: github.com/dailyspryse/procam (privat), CI `.github/workflows/windows.yml` baut + testet auf windows-latest:
+- Repo: github.com/dailyspryse/procam (öffentlich), CI `.github/workflows/windows.yml` baut + testet auf windows-latest:
   Selbsttest (Protokoll gegen Swift-JSON, Dekodieren mit Farbprüfung), Webcam end-to-end (ffmpeg dshow greift Bild ab),
   UI mit Test-iPhone (`--fakephone`) + Screenshot. Releases: `gh release create`.
 - Lokal kompilieren: `~/.dotnet/dotnet build Windows/ProCamStudio -c Release`; Tests ohne Windows:

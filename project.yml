@@ -13,7 +13,7 @@ settings:
     CODE_SIGN_STYLE: Automatic
     # The certificate's name carries a different number; the team is this one.
     DEVELOPMENT_TEAM: 8TV3YVJUTQ
-    MARKETING_VERSION: "0.1.0"
+    MARKETING_VERSION: "1.0"
     CURRENT_PROJECT_VERSION: "1"
     ENABLE_USER_SCRIPT_SANDBOXING: NO
 
@@ -34,6 +34,8 @@ targets:
       path: iOS/Info.plist
       properties:
         CFBundleDisplayName: ProCam
+        CFBundleDevelopmentRegion: de
+        ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: {}
         UIRequiresFullScreen: true
         UIStatusBarHidden: true
@@ -50,6 +52,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: de.procam.iphone
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SWIFT_OBJC_BRIDGING_HEADER: iOS/ObjC/ProCam-Bridging-Header.h
         TARGETED_DEVICE_FAMILY: "1"
 
