@@ -168,11 +168,9 @@ public sealed class StudioModel : IDisposable
                 _receivedInitialStatus = false;
                 break;
             case LinkState.Connecting:
-                ConnectingTo = name;
-                break;
             case LinkState.Idle:
                 DeviceName = null;
-                ConnectingTo = null;
+                ConnectingTo = s == LinkState.Connecting ? name : null;
                 ReceivedFps = 0;
                 lock (_frameGate) { _latest = null; _frameGeneration++; }
                 break;
@@ -206,6 +204,8 @@ public sealed class StudioModel : IDisposable
         StatusChanged?.Invoke();
     }
 
+    public string? UsbError => _link.UsbError;
+    public void ConnectUsb() => Connect(new Phone("USB", "", Wire.DefaultPort, true));
     public void Connect(Phone p) => _link.Connect(p);
     public void Connect(string host) => _link.Connect(host);
     public void Disconnect() => _link.Disconnect();

@@ -9,7 +9,7 @@ using Zeroconf;
 
 namespace ProCam;
 
-public sealed record Phone(string Name, string Host, int Port);
+public sealed record Phone(string Name, string Host, int Port, bool Usb = false);
 
 public enum LinkState { Idle, Connecting, Connected }
 
@@ -32,7 +32,8 @@ public sealed class PhoneLink : IDisposable
     private bool _autoConnect = true;
     private DateTime _lastReceive = DateTime.UtcNow;
     private List<Phone> _phones = new();
-    private LinkState _state = LinkState.Idle;
+    private volatile LinkState _state = LinkState.Idle;
+    public string? UsbError { get; private set; }
     private int _generation;
 
     public LinkState State => _state;
@@ -85,13 +86,14 @@ public sealed class PhoneLink : IDisposable
         Phone? pick = null;
         lock (_gate)
         {
-            if (!_autoConnect || _client != null) return;
-            if (_target != null)
+            if (!_autoConnect || _client != null || _state != LinkState.Idle || _cts.IsCancellationRequested) return;
+            if (_target?.Usb == true) pick = _target;
+            else if (_target != null)
                 pick = _phones.FirstOrDefault(p => p.Name == _target.Name) ?? _target;
             else
                 pick = _phones.FirstOrDefault();
+            if (pick != null) Connect(pick);
         }
-        if (pick != null) Connect(pick);
     }
 
     // ─── Connection ──────────────────────────────────────────────────────
@@ -105,8 +107,9 @@ public sealed class PhoneLink : IDisposable
             _target = phone;
             _autoConnect = true;
             gen = ++_generation;
+            if (!phone.Usb) UsbError = null;
+            SetState(LinkState.Connecting, phone.Name);
         }
-        SetState(LinkState.Connecting, phone.Name);
         _ = Task.Run(() => RunConnection(phone, gen));
     }
 
@@ -118,10 +121,11 @@ public sealed class PhoneLink : IDisposable
         {
             _autoConnect = false;
             _target = null;
+            UsbError = null;
             _generation++;
             CloseLocked();
+            SetState(LinkState.Idle, null);
         }
-        SetState(LinkState.Idle, null);
     }
 
     private async Task RunConnection(Phone phone, int gen)
@@ -130,12 +134,17 @@ public sealed class PhoneLink : IDisposable
         try
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(4));
-            await client.ConnectAsync(phone.Host, phone.Port, timeout.Token);
+            if (phone.Usb) await UsbMux.Open(client, timeout.Token);
+            else await client.ConnectAsync(phone.Host, phone.Port, timeout.Token);
         }
-        catch
+        catch (Exception error)
         {
             client.Dispose();
-            lock (_gate) if (gen == _generation) SetState(LinkState.Idle, null);
+            lock (_gate) if (gen == _generation)
+            {
+                if (phone.Usb) UsbError = error is System.IO.IOException ? error.Message : "Apple-Geräte installieren und Kabel prüfen.";
+                SetState(LinkState.Idle, null);
+            }
             return;
         }
 
@@ -143,25 +152,35 @@ public sealed class PhoneLink : IDisposable
         lock (_gate)
         {
             if (gen != _generation) { client.Dispose(); return; }
+            UsbError = null;
             _client = client;
             _stream = stream = client.GetStream();
             _lastReceive = DateTime.UtcNow;
         }
-        Send(Wire.EncodeJson(MessageType.Hello, new Hello { Name = Environment.MachineName }));
+
 
         var parser = new MessageParser();
         var buffer = new byte[1 << 20];
         try
         {
+            await stream.WriteAsync(Wire.EncodeJson(MessageType.Hello, new Hello { Name = Environment.MachineName }), _cts.Token);
             while (true)
             {
                 int n = await stream.ReadAsync(buffer, _cts.Token);
                 if (n <= 0) break;
-                _lastReceive = DateTime.UtcNow;
+                lock (_gate)
+                {
+                    if (gen != _generation) return;
+                    _lastReceive = DateTime.UtcNow;
+                }
                 foreach (var m in parser.Feed(buffer.AsSpan(0, n)))
                 {
                     // One bad message must not drop the whole connection.
-                    try { Handle(m, phone); }
+                    try
+                    {
+                        if (gen != Volatile.Read(ref _generation)) return;
+                        Handle(m, phone, gen);
+                    }
                     catch (Exception e) { ErrorLog.Write($"Nachricht {m.Type}", e); }
                 }
             }
@@ -175,17 +194,19 @@ public sealed class PhoneLink : IDisposable
         {
             if (gen != _generation) return;
             CloseLocked();
+            SetState(LinkState.Idle, null);
         }
-        SetState(LinkState.Idle, null);
     }
 
-    private void Handle(WireMessage m, Phone phone)
+    private void Handle(WireMessage m, Phone phone, int gen)
     {
         switch (m.Type)
         {
             case MessageType.Hello:
                 var h = Wire.Decode<Hello>(m.Payload);
-                SetState(LinkState.Connected, h?.Name ?? phone.Name);
+                lock (_gate)
+                    if (gen == _generation && h?.Role == "iphone" && h.ProtocolVersion == Wire.ProtocolVersion)
+                        SetState(LinkState.Connected, h.Name + (phone.Usb ? " · USB" : ""));
                 break;
             case MessageType.Status:
                 var s = Wire.Decode<CameraStatus>(m.Payload);
@@ -217,11 +238,12 @@ public sealed class PhoneLink : IDisposable
                     {
                         _generation++;
                         CloseLocked();
+                        SetState(LinkState.Idle, null);
                         dead = true;
                     }
                 }
             }
-            if (dead) SetState(LinkState.Idle, null);
+            if (dead) continue;
             else if (_state == LinkState.Connected) Send(Wire.Encode(MessageType.Ping, ReadOnlySpan<byte>.Empty));
             else MaybeAutoConnect();
         }
@@ -258,6 +280,6 @@ public sealed class PhoneLink : IDisposable
     public void Dispose()
     {
         _cts.Cancel();
-        lock (_gate) CloseLocked();
+        lock (_gate) { _generation++; CloseLocked(); }
     }
 }

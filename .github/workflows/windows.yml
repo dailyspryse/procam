@@ -20,6 +20,9 @@ jobs:
         with:
           dotnet-version: "8.0.x"
 
+      - name: USB protocol tests
+        run: dotnet run --project Windows/LocalTest -c Release -- --usb-only
+
       - uses: microsoft/setup-msbuild@v2
 
       # ── Virtual camera: softcam, renamed so it shows up as "ProCam iPhone"

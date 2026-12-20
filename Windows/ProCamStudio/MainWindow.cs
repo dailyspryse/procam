@@ -57,7 +57,7 @@ public sealed class MainWindow : Window
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(330) });
 
         var left = new Grid();
-        left.RowDefinitions.Add(new RowDefinition { Height = new GridLength(48) });
+        left.RowDefinitions.Add(new RowDefinition { Height = new GridLength(58) });
         left.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1) });
         left.RowDefinitions.Add(new RowDefinition());
         left.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1) });
@@ -94,7 +94,7 @@ public sealed class MainWindow : Window
     {
         var bar = new DockPanel { Background = B("Panel"), LastChildFill = false };
         var brand = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 14, 0) };
-        brand.Children.Add(new TextBlock { Text = "ProCam", FontSize = 15, FontWeight = FontWeights.Black });
+        brand.Children.Add(new TextBlock { Text = "ProCam", FontSize = 17, FontWeight = FontWeights.SemiBold });
         brand.Children.Add(new TextBlock { Text = "STUDIO", FontSize = 9.5, FontWeight = FontWeights.Bold, Foreground = B("Accent"),
             Margin = new Thickness(6, 4, 0, 0) });
         bar.Children.Add(brand);
@@ -126,16 +126,26 @@ public sealed class MainWindow : Window
         Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 18, Opacity = 0.5, ShadowDepth = 4 },
     };
 
+    private Button UsbButton()
+    {
+        var b = new Button { Content = "Über USB verbinden", Style = (Style)Application.Current.Resources["Flat"],
+            Foreground = B("Accent"), Margin = new Thickness(0, 0, 0, 10),
+            ToolTip = "Apple-Geräte installieren, iPhone per Datenkabel anschließen und diesem PC vertrauen." };
+        b.Click += (_, _) => { _m.ConnectUsb(); _connPopup.IsOpen = false; };
+        return b;
+    }
+
     private UIElement ConnectPopup()
     {
         var p = new StackPanel();
-        p.Children.Add(new TextBlock { Text = "iPhones im Netzwerk", FontSize = 14, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 8) });
+        p.Children.Add(UsbButton());
+        p.Children.Add(new TextBlock { Text = "iPhones im WLAN", FontSize = 14, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 8) });
         if (_m.Phones.Count == 0)
             p.Children.Add(new TextBlock { Text = "Keins gefunden. Ist ProCam auf dem iPhone geöffnet und im selben WLAN? Sonst die IP-Adresse vom iPhone-Bildschirm unten eintragen.",
                 Foreground = B("Dim"), TextWrapping = TextWrapping.Wrap });
         foreach (var phone in _m.Phones)
         {
-            var b = new Button { Content = $"📱  {phone.Name}   ({phone.Host})", Style = (Style)Application.Current.Resources["Flat"],
+            var b = new Button { Content = $"{phone.Name}   ({phone.Host})", Style = (Style)Application.Current.Resources["Flat"],
                 HorizontalContentAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 6) };
             b.Click += (_, _) => { _m.Connect(phone); _connPopup.IsOpen = false; };
             p.Children.Add(b);
@@ -155,7 +165,7 @@ public sealed class MainWindow : Window
         row.Children.Add(go);
         row.Children.Add(ip);
         p.Children.Add(row);
-        if (_m.DeviceName != null)
+        if (_m.DeviceName != null || _m.UsbError != null || _m.LinkState == LinkState.Connecting)
         {
             var dc = new Button { Content = "Trennen", Style = (Style)Application.Current.Resources["Link"], Margin = new Thickness(0, 12, 0, 0) };
             dc.Click += (_, _) => { _m.Disconnect(); _connPopup.IsOpen = false; };
@@ -234,7 +244,7 @@ public sealed class MainWindow : Window
         _vcamButton.Content = new TextBlock { Text = vt, Foreground = vc, FontWeight = FontWeights.SemiBold };
 
         _empty.Visibility = _m.DeviceName == null ? Visibility.Visible : Visibility.Collapsed;
-        _emptyTitle.Text = _m.LinkState == LinkState.Idle ? "Kein iPhone verbunden" : "Verbinde …";
+        _emptyTitle.Text = _m.UsbError ?? (_m.LinkState == LinkState.Idle ? "iPhone verbinden" : "Verbindung am iPhone freigeben …");
         _phoneError.Text = _m.PhoneError ?? "";
         _phoneError.Visibility = _m.PhoneError != null && _m.DeviceName != null ? Visibility.Visible : Visibility.Collapsed;
         if (_m.DeviceName == null) _preview.Source = null;
@@ -253,10 +263,17 @@ public sealed class MainWindow : Window
 
     private UIElement PreviewArea()
     {
-        _empty.Children.Add(new Ellipse { Width = 74, Height = 74, Stroke = new SolidColorBrush(Color.FromArgb(30, 255, 255, 255)), StrokeThickness = 3 });
+        _empty.Children.Add(new TextBlock { Text = "\uE8B8", FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
+            FontSize = 40, Foreground = B("Accent"), HorizontalAlignment = HorizontalAlignment.Center });
         _empty.Children.Add(_emptyTitle);
-        _empty.Children.Add(new TextBlock { Text = "ProCam auf dem iPhone öffnen – gleiches WLAN genügt.", Foreground = B("Dim"), FontSize = 12.5,
+        _empty.Children.Add(new TextBlock { Text = "Öffne ProCam auf dem iPhone. Im selben WLAN verbindet es sich automatisch.", Foreground = B("Dim"), FontSize = 12.5,
             HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 6, 0, 0) });
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 22, 0, 0) };
+        actions.Children.Add(UsbButton());
+        var wifi = new Button { Content = "WLAN und IP-Adresse", Style = (Style)Application.Current.Resources["Flat"], Margin = new Thickness(10, 0, 0, 10) };
+        wifi.Click += (_, _) => { _connPopup.Child = ConnectPopup(); _connPopup.PlacementTarget = wifi; _connPopup.IsOpen = true; };
+        actions.Children.Add(wifi);
+        _empty.Children.Add(actions);
         _emptyTitle.Margin = new Thickness(0, 14, 0, 0);
 
         _previewHost.Children.Add(_preview);

@@ -9,7 +9,7 @@
     <RootNamespace>ProCam</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../ProCamStudio/Protocol.cs;../ProCamStudio/VideoDecoder.cs;../ProCamStudio/Scopes.cs;../ProCamStudio/CubeLut.cs;../ProCamStudio/VirtualCamera.cs;../ProCamStudio/SelfTest.cs" />
+    <Compile Include="../ProCamStudio/UsbMux.cs;../ProCamStudio/Protocol.cs;../ProCamStudio/VideoDecoder.cs;../ProCamStudio/Scopes.cs;../ProCamStudio/CubeLut.cs;../ProCamStudio/VirtualCamera.cs;../ProCamStudio/SelfTest.cs" />
     <PackageReference Include="FFmpeg.AutoGen" Version="9.0.1.1" />
     <PackageReference Include="Microsoft.Win32.Registry" Version="5.0.0" />
   </ItemGroup>
